@@ -16,6 +16,8 @@ Options:
   --threshold 0.5    detection confidence 0-1 (raise if it triggers by itself,
                      lower if it misses you)
   --mic N            input device number from --list-mics
+  --wakeword NAME    a built-in wake word (hey_jarvis, alexa, hey_mycroft,
+                     hey_rhasspy) or the path to your own trained .onnx file
 """
 
 from __future__ import annotations
@@ -179,13 +181,14 @@ def on_wake() -> None:
 # Listening loop
 # --------------------------------------------------------------------------
 
-def listen(threshold: float, mic: int | None) -> None:
+def listen(threshold: float, mic: int | None, wakeword: str) -> None:
     import numpy as np
     import sounddevice as sd
     from openwakeword.model import Model
 
-    model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
-    log.info("Listening for 'Hey Jarvis' (threshold %.2f). Ctrl+C to quit.", threshold)
+    model = Model(wakeword_models=[wakeword], inference_framework="onnx")
+    name = next(iter(model.models))
+    log.info("Listening for '%s' (threshold %.2f). Ctrl+C to quit.", name, threshold)
 
     last_fire = 0.0
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16",
@@ -193,7 +196,7 @@ def listen(threshold: float, mic: int | None) -> None:
         while True:
             audio, _overflow = stream.read(CHUNK)
             scores = model.predict(np.squeeze(audio))
-            score = scores.get("hey_jarvis", 0.0)
+            score = scores.get(name, 0.0)
             now = time.monotonic()
             if score >= threshold and now - last_fire > COOLDOWN_S:
                 last_fire = now
@@ -209,6 +212,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Hey Jarvis wake word launcher")
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--mic", type=int, default=None)
+    parser.add_argument("--wakeword", default="hey_jarvis",
+                        help="built-in name or path to a custom .onnx model")
     parser.add_argument("--download", action="store_true",
                         help="download the wake word model files and exit")
     parser.add_argument("--list-mics", action="store_true")
@@ -222,8 +227,8 @@ def main() -> None:
 
     if args.download:
         from openwakeword.utils import download_models
-        download_models(model_names=["hey_jarvis"])
-        log.info("Wake word model downloaded.")
+        download_models(model_names=["hey_jarvis", "alexa", "hey_mycroft", "hey_rhasspy"])
+        log.info("Wake word models downloaded.")
         return
     if args.list_mics:
         import sounddevice as sd
@@ -231,7 +236,7 @@ def main() -> None:
         return
 
     try:
-        listen(args.threshold, args.mic)
+        listen(args.threshold, args.mic, args.wakeword)
     except KeyboardInterrupt:
         log.info("Stopped.")
     except Exception:
